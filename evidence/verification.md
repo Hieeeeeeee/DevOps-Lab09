@@ -9,4 +9,17 @@ Kiểm thử local trong lượt triển khai ngày 09/12/2026.
 | API Node.js | Health v1 trả 200, danh sách trả 200 với 3 bản ghi và đường dẫn thiếu trả 404 |
 | HTTP qua Nginx 1.28.3 | Trích HTML, server config và API từ ConfigMap. Đổi đường dẫn tĩnh và địa chỉ/cổng sang loopback trong bản sao tạm để chạy Nginx Windows. `nginx -t` thành công. Trang `/` trả 200 với HTML, `/api/students` qua proxy trả 200 và 3 bản ghi UTF-8, `/api/health` trả 200 với v2, và `/api/missing` trả 404 |
 
-Các kết quả local xác minh HTTP qua reverse proxy. Phần NodePort, readiness của Pod, self-healing, scale, rolling update và rollback còn cần Minikube.
+## Minikube trên GitHub Actions
+
+[Lượt chạy 48345837699](https://github.com/Hieeeeeeee/DevOps-Lab09/actions/runs/48345837699) tại commit `d6ba81c` thành công. Runner dùng Minikube 1.37.0 với driver Docker và Kubernetes 1.32.0.
+
+| Tiêu chí | Kết quả thực tế |
+|---|---|
+| Cluster và workload | Node hoạt động. Cả ba Deployment rollout thành công |
+| NodePort và microservices | NodePort 30080 phục vụ trang Nginx. NodePort 30081 phục vụ HTML và chuyển tiếp được đến API ClusterIP. API qua frontend trả đúng ba bản ghi |
+| Self-healing | Đã xóa một Pod của `nginx-demo`. Xác minh tên Pod thay thế và đủ ba replica ở trạng thái Ready |
+| Scale, update, rollback | API mở rộng từ 2 lên 5 replica Ready rồi về 2. Rolling update và rollback cho kết quả health v1 → v2 → v1 |
+| Debug và dọn dẹp | Các lệnh `logs`, `describe`, `exec` chạy thành công. Profile Minikube của lượt chạy đã được xóa |
+| Ôn tập | README có sơ đồ pipeline, bảng công cụ và câu trả lời theo đề |
+
+Bài thực hành riêng với LoadBalancer qua `minikube tunnel` có hướng dẫn trong README và chưa chạy trong lượt trên. Lượt chạy ghi log HTTP và HTML từ NodePort, chưa chụp ảnh giao diện trình duyệt.

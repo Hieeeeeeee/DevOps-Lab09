@@ -1,0 +1,103 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: student-api-source
+data:
+  app.js: |
+    const http = require('node:http');
+
+    const students = [
+      { id: 'SV001', name: 'An Nguyễn', grade: 'K20' },
+      { id: 'SV002', name: 'Bình Trần', grade: 'K20' },
+      { id: 'SV003', name: 'Chi Lê', grade: 'K21' }
+    ];
+
+    function json(response, status, body) {
+      response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+      response.end(JSON.stringify(body));
+    }
+
+    const server = http.createServer((request, response) => {
+      const path = request.url.split('?')[0];
+
+      if (request.method === 'GET' && path === '/api/health') {
+        return json(response, 200, {
+          status: 'OK',
+          service: 'student-api',
+          version: process.env.APP_VERSION || 'v1'
+        });
+      }
+      if (request.method === 'GET' && path === '/api/students') {
+        return json(response, 200, { success: true, data: students });
+      }
+      return json(response, 404, { error: 'Không tìm thấy tài nguyên' });
+    });
+
+    server.listen(Number(process.env.PORT || '3000'), process.env.HOST || '0.0.0.0', () => {
+      console.log(`student-api listening on ${server.address().port}`);
+    });
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: student-api
+spec:
+  replicas: 2
+  revisionHistoryLimit: 3
+  strategy:
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: student-api
+  template:
+    metadata:
+      labels:
+        app: student-api
+    spec:
+      containers:
+        - name: api
+          image: node:22-alpine
+          command: ["node", "/app/app.js"]
+          env:
+            - name: APP_VERSION
+              value: v1
+          ports:
+            - name: http
+              containerPort: 3000
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 128Mi
+          volumeMounts:
+            - name: api-source
+              mountPath: /app
+              readOnly: true
+      volumes:
+        - name: api-source
+          configMap:
+            name: student-api-source
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-svc
+spec:
+  type: ClusterIP
+  selector:
+    app: student-api
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http

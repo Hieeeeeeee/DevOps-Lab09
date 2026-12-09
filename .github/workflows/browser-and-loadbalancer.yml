@@ -1,0 +1,135 @@
+name: Lab 09 Browser and LoadBalancer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - deployment-nginx.yaml
+      - student-api.yaml
+      - student-frontend.yaml
+      - .github/workflows/browser-and-loadbalancer.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lab09-browser-and-loadbalancer
+  cancel-in-progress: true
+
+jobs:
+  supplemental:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      PROFILE: devops-lab09-extra
+      NAMESPACE: lab09
+      MINIKUBE_VERSION: v1.37.0
+      KUBERNETES_VERSION: v1.32.0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Download and verify Minikube and kubectl
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/lab09-extra-bin"
+          mkdir -p "$bin"
+          cd "$bin"
+          minikube_url="https://storage.googleapis.com/minikube/releases/$MINIKUBE_VERSION/minikube-linux-amd64"
+          kubectl_url="https://dl.k8s.io/release/$KUBERNETES_VERSION/bin/linux/amd64/kubectl"
+          curl -fsSL --retry 3 -o minikube "$minikube_url"
+          curl -fsSL --retry 3 -o minikube.sha256 "$minikube_url.sha256"
+          curl -fsSL --retry 3 -o kubectl "$kubectl_url"
+          curl -fsSL --retry 3 -o kubectl.sha256 "$kubectl_url.sha256"
+          for name in minikube kubectl; do
+            checksum=$(awk 'NR == 1 { print $1 }' "$name.sha256")
+            printf '%s  %s\n' "$checksum" "$name" | sha256sum --check -
+            chmod +x "$name"
+          done
+          echo "$bin" >> "$GITHUB_PATH"
+          echo "KUBECONFIG=$RUNNER_TEMP/lab09-extra-kubeconfig" >> "$GITHUB_ENV"
+      - name: Start isolated cluster and deploy the lab
+        id: cluster
+        shell: bash
+        run: |
+          set -euo pipefail
+          minikube start -p "$PROFILE" --driver=docker --kubernetes-version="$KUBERNETES_VERSION" \
+            --cpus=2 --memory=2300 --wait-timeout=240s
+          kubectl --context "$PROFILE" create namespace "$NAMESPACE"
+          k() { kubectl --context "$PROFILE" --namespace "$NAMESPACE" "$@"; }
+          k apply -f deployment-nginx.yaml -f student-api.yaml -f student-frontend.yaml
+          for deployment in nginx-demo student-api student-frontend; do
+            k rollout status "deployment/$deployment" --timeout=135s
+          done
+      - name: Verify all three rows rendered in headless Chrome
+        shell: bash
+        run: |
+          set -euo pipefail
+          ip=$(minikube -p "$PROFILE" ip)
+          google-chrome --version
+          timeout 45s google-chrome --headless --no-sandbox --disable-dev-shm-usage \
+            --disable-background-networking --no-proxy-server --no-first-run \
+            --user-data-dir="$RUNNER_TEMP/lab09-chrome-profile" \
+            --dump-dom --virtual-time-budget=10000 "http://$ip:30081/" \
+            > "$RUNNER_TEMP/lab09-rendered.html"
+          python3 - "$RUNNER_TEMP/lab09-rendered.html" <<'PY'
+          import html
+          import re
+          import sys
+          from pathlib import Path
+
+          dom = Path(sys.argv[1]).read_text(encoding="utf-8")
+          tbody = re.search(r'<tbody\b[^>]*\bid="students"[^>]*>(.*?)</tbody>', dom, re.S)
+          assert tbody, "Missing student table in Chrome DOM"
+          rows = [
+              tuple(html.unescape(cell.strip()) for cell in re.findall(r"<td>(.*?)</td>", row))
+              for row in re.findall(r"<tr>(.*?)</tr>", tbody.group(1), re.S)
+          ]
+          expected = [
+              ("SV001", "An Nguyễn", "K20"),
+              ("SV002", "Bình Trần", "K20"),
+              ("SV003", "Chi Lê", "K21"),
+          ]
+          assert rows == expected, rows
+          assert "Đã tải 3 sinh viên" in dom
+          print("PASS Chrome rendered three students:", rows)
+          PY
+      - name: Test LoadBalancer ingress via minikube tunnel
+        if: ${{ !cancelled() && steps.cluster.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          k() { kubectl --context "$PROFILE" --namespace "$NAMESPACE" "$@"; }
+          k expose deployment nginx-demo --name nginx-lb --type LoadBalancer --port 8080 --target-port http
+          tunnel_log="$RUNNER_TEMP/lab09-tunnel.log"
+          timeout --kill-after=5s 100s minikube tunnel -p "$PROFILE" > "$tunnel_log" 2>&1 &
+          tunnel_pid=$!
+          cleanup() {
+            kill -TERM "$tunnel_pid" 2>/dev/null || true
+            wait "$tunnel_pid" || true
+            tail -n 30 "$tunnel_log"
+          }
+          trap cleanup EXIT
+
+          ip=''
+          for attempt in {1..30}; do
+            kill -0 "$tunnel_pid" || break
+            ip=$(k get service nginx-lb -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+            [ -z "$ip" ] || break
+            sleep 2
+          done
+          test -n "$ip"
+          k get service nginx-lb -o wide
+          curl --noproxy '*' -fsS --max-time 5 --retry 8 --retry-delay 1 --retry-all-errors \
+            "http://$ip:8080/" -o "$RUNNER_TEMP/lab09-loadbalancer.html"
+          grep -qi 'Welcome to nginx' "$RUNNER_TEMP/lab09-loadbalancer.html"
+          printf 'PASS LoadBalancer ingress %s:8080 served Nginx HTML\n' "$ip"
+      - name: Delete the isolated Minikube profile
+        if: always()
+        shell: bash
+        run: |
+          if command -v minikube >/dev/null; then
+            minikube delete -p "$PROFILE"
+          fi

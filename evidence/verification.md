@@ -22,4 +22,14 @@ Kiểm thử local trong lượt triển khai ngày 09/12/2026.
 | Debug và dọn dẹp | Các lệnh `logs`, `describe`, `exec` chạy thành công. Profile Minikube của lượt chạy đã được xóa |
 | Ôn tập | README có sơ đồ pipeline, bảng công cụ và câu trả lời theo đề |
 
-Bài thực hành riêng với LoadBalancer qua `minikube tunnel` có hướng dẫn trong README và chưa chạy trong lượt trên. Lượt chạy ghi log HTTP và HTML từ NodePort, chưa chụp ảnh giao diện trình duyệt.
+## LoadBalancer và giao diện trình duyệt
+
+[Lượt chạy bổ sung 48348699182](https://github.com/Hieeeeeeee/DevOps-Lab09/actions/runs/48348699182) tại commit `e834d7e` thành công trên runner Ubuntu tiêu chuẩn.
+
+| Kiểm tra | Kết quả thực tế |
+|---|---|
+| Chrome headless | Google Chrome `158.0.8127.88` mở frontend qua NodePort và render đúng ba dòng `SV001`, `SV002`, `SV003` cùng tên và lớp. Script xác nhận nội dung trong `tbody#students` sau khi JavaScript tải API |
+| LoadBalancer | Service `nginx-lb` nhận ingress `10.106.112.247` qua `minikube tunnel`. Runner gọi ingress tại cổng 8080 và nhận trang Nginx |
+| Dọn tài nguyên | Workflow đã xóa profile Minikube `devops-lab09-extra` |
+
+Log của lượt chạy chứa các dòng DOM đã render và kết quả truy cập LoadBalancer.
